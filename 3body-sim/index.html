@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3-Body Coulomb Simulator</title>
+  <meta name="description" content="Interactive 2D simulation of three charged particles interacting via Coulomb's law. Visualise electric fields, equipotential lines, forces and energy.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="dark">
+
+<!-- ── Header ── -->
+<header class="header">
+  <div class="header-left">
+    <div class="logo">⚡ Coulomb 3-Body Simulator</div>
+    <div class="logo-sub">Pure Coulomb force · RK4 integrator · SI units</div>
+  </div>
+
+  <div class="header-center">
+    <div class="playback-bar">
+      <button class="ctrl-btn" id="btn-reset"   title="Reset (R)">↺ Reset</button>
+      <button class="ctrl-btn" id="btn-play"    title="Play / Pause (Space)">▶ Play</button>
+      <button class="ctrl-btn" id="btn-step"    title="Step one frame (→)">⏭ Step</button>
+      <button class="ctrl-btn" id="btn-reverse" title="Reverse time">⏪ Reverse</button>
+      <div class="speed-wrap">
+        <label class="speed-label">Speed</label>
+        <input type="range" id="speed-slider" min="-2" max="2" step="0.1" value="0">
+        <span id="speed-display" class="speed-val">1×</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="header-right">
+    <button class="icon-btn" id="theme-toggle" title="Toggle theme">☀️</button>
+  </div>
+</header>
+
+<!-- ── Main Layout ── -->
+<main class="layout">
+
+  <!-- Left panel: charge config -->
+  <aside class="panel panel-left" id="panel-left">
+    <div class="panel-section">
+      <div class="section-title">Preset Scenarios</div>
+      <select id="preset-select" class="preset-select">
+        <option value="">— Choose a preset —</option>
+        <option value="equilateral">Equilateral Repulsion</option>
+        <option value="dipole">Dipole + Test Charge</option>
+        <option value="attraction">Opposite Pair + Disruptor</option>
+        <option value="chaotic">Chaotic Scatter</option>
+        <option value="symmetric">Symmetric Balance</option>
+      </select>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title">Charge Configuration</div>
+      <div id="charge-configs"></div>
+      <button class="apply-btn" id="btn-apply">✓ Apply Configuration</button>
+    </div>
+  </aside>
+
+  <!-- Canvas area -->
+  <div class="canvas-wrap" id="canvas-wrap">
+    <canvas id="bg-canvas"></canvas>
+    <canvas id="fg-canvas"></canvas>
+
+    <!-- Zoom overlay -->
+    <div class="zoom-overlay">
+      <button class="zoom-btn" id="btn-zoom-in"  title="Zoom in">+</button>
+      <button class="zoom-btn" id="btn-zoom-out" title="Zoom out">−</button>
+      <button class="zoom-btn" id="btn-reset-view" title="Reset view">⌂</button>
+    </div>
+  </div>
+
+  <!-- Right panel: toggles + stats + graph -->
+  <aside class="panel panel-right">
+
+    <div class="panel-section">
+      <div class="section-title">Visualizations</div>
+      <div class="toggle-list">
+        <label class="toggle-item" title="Colour-coded electric potential field">
+          <input type="checkbox" id="toggle-potential" checked>
+          <span class="toggle-icon">🌈</span><span>Potential Map</span>
+        </label>
+        <label class="toggle-item" title="Lines of equal electric potential">
+          <input type="checkbox" id="toggle-equipotential" checked>
+          <span class="toggle-icon">⭕</span><span>Equipotential Lines</span>
+        </label>
+        <label class="toggle-item" title="Electric field direction lines">
+          <input type="checkbox" id="toggle-fieldlines" checked>
+          <span class="toggle-icon">⟶</span><span>Field Lines</span>
+        </label>
+        <label class="toggle-item" title="Net Coulomb force vector on each charge">
+          <input type="checkbox" id="toggle-forces" checked>
+          <span class="toggle-icon">↗</span><span>Force Arrows</span>
+        </label>
+        <label class="toggle-item" title="Particle path history">
+          <input type="checkbox" id="toggle-trails" checked>
+          <span class="toggle-icon">〜</span><span>Trails</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title">Live Statistics</div>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Unique Pairs</div>
+          <div class="stat-value mono" id="stat-pairs">3</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Coulomb Calls/Step</div>
+          <div class="stat-value mono" id="stat-calls">12</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Compute Time</div>
+          <div class="stat-value mono" id="stat-compute">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Sim Elapsed</div>
+          <div class="stat-value mono" id="stat-simtime">0.00 s</div>
+        </div>
+        <div class="stat-card wide">
+          <div class="stat-label">Net Force per Charge</div>
+          <div id="stat-forces" class="stat-value mono small">—</div>
+        </div>
+        <div class="stat-card wide">
+          <div class="stat-label">Kinetic Energy (KE)</div>
+          <div class="stat-value mono" id="stat-ke">—</div>
+        </div>
+        <div class="stat-card wide">
+          <div class="stat-label">Potential Energy (PE)</div>
+          <div class="stat-value mono" id="stat-pe">—</div>
+        </div>
+        <div class="stat-card wide">
+          <div class="stat-label">Total Energy E = KE+PE</div>
+          <div class="stat-value mono highlight" id="stat-te">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title">Energy vs Time</div>
+      <canvas id="graph-canvas" width="272" height="160"></canvas>
+      <div class="graph-legend">
+        <span class="leg-ke">● KE</span>
+        <span class="leg-pe">● PE</span>
+        <span class="leg-te">● Total E</span>
+      </div>
+    </div>
+
+  </aside>
+</main>
+
+<script src="js/simulation.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/presets.js"></script>
+<script src="js/renderer.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
