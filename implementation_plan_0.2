@@ -1,0 +1,219 @@
+# 3-Body Electric Charge Simulator — Implementation Plan (v2)
+
+A fully self-contained, browser-based 2D simulation of 3 charged point particles interacting via **pure Coulomb's law**, built for GitHub Pages deployment.
+
+---
+
+## Changes from v1
+
+| Item | Change |
+|------|--------|
+| Mass | ~~Configurable per particle~~ → **Fixed, hidden from user** (all particles share the same internal unit mass). Only charge governs motion. |
+| Force law | Confirmed: **Coulomb's law only**. No gravity, no drag, no other forces. |
+| Theme | ~~Dark only~~ → **Light / Dark toggle** in the header |
+| Charge units | ~~Label helper~~ → **Unit dropdown** (C / µC / nC) per charge input |
+| Viewport | **Zoom in/out** (mouse wheel + buttons), **pan** (click-drag on background), **focus-on-particle** (click a particle to center/track it) |
+| Stepping | **Frame-by-frame** step button added alongside Run / Pause / Reverse |
+
+---
+
+## File Structure
+
+```
+c:\Users\Elon\Documents\GitHub\Physics\3body-sim\
+├── index.html          # Shell, layout, panel structure
+├── style.css           # Design system (dark + light mode variables)
+└── js/
+    ├── simulation.js   # Physics engine (RK4, Coulomb only)
+    ├── renderer.js     # Dual-canvas drawing layer
+    ├── camera.js       # Zoom, pan, track-particle viewport
+    ├── ui.js           # Control panel, toggles, theme switch
+    ├── graph.js        # Energy graph canvas
+    └── presets.js      # Named preset configurations
+```
+
+---
+
+## Architecture
+
+### Physics Engine — `simulation.js`
+
+**State per particle:**
+```
+{ x, y, vx, vy, charge [C] }
+```
+Mass is **fixed internally** at a single constant (e.g. `m = 1.0 kg` in simulation units). It never appears in the UI. Only the charge value and sign affect the dynamics.
+
+**Only force: Coulomb's Law**
+```
+F⃗ᵢⱼ = k · qᵢ · qⱼ / (r² + ε²)  ×  r̂ᵢⱼ
+k = 8.988 × 10⁹ N·m²/C²
+ε = softening length (prevents singularity at r → 0)
+```
+- Signs handled automatically: like charges repel, opposite attract
+- 3 pairs → **3 Coulomb evaluations per step** (always, trivially countable)
+
+**Integrator:** 4th-order Runge-Kutta (RK4)
+- Needed for stable time reversal and long-term energy conservation
+- Each RK4 step calls Coulomb 4 × per pair = **12 Coulomb evaluations per full RK4 step** (will display both: 3 unique pairs evaluated, 12 total Coulomb calls within RK4)
+
+**Time reversal:** Negate `dt` — true physics reversal (not replay/rewind)
+
+**Frame-by-frame step:** Advance exactly one `dt` per button press while paused
+
+**Per-frame tracking (displayed in stats panel):**
+| Stat | What it means |
+|------|---------------|
+| Unique pairs evaluated | Always `3` |
+| Total Coulomb calls | `12` (4 RK4 stages × 3 pairs) |
+| Compute time | `performance.now()` delta in µs/ms |
+| Sim elapsed time | Accumulated `Σ dt`, displayed in auto-scaled SI units |
+
+**Adaptive dt:** Base dt scaled by speed multiplier (slider). Near close approach, dt is halved automatically to preserve accuracy.
+
+**Energy (per frame):**
+- `KE = ½ · m · (vx² + vy²)` per particle, summed
+- `PE = k · qᵢ · qⱼ / r` per pair, summed (3 pairs)
+- `E_total = KE + PE` logged to rolling 500-point history
+
+---
+
+### Camera / Viewport — `camera.js`
+
+| Feature | Mechanism |
+|---------|-----------|
+| Zoom | Mouse wheel + `+` / `−` buttons; smooth eased zoom |
+| Pan | Click-drag on canvas background |
+| Focus particle | Click a particle → camera smoothly tracks it (follow mode); click again or drag to release |
+| Reset view | Button to return to default viewport |
+| Scale indicator | Live ruler bar at bottom of canvas (e.g. "— 1 m —") |
+
+Default viewport: **20 m × 20 m** physical space (chosen so µC charges at meter spacing produce visually interesting orbits with the fixed internal mass).
+
+---
+
+### Renderer — `renderer.js`
+
+Two layered `<canvas>` elements:
+
+**Layer 1 — Background (static, recomputes only on charge value/position change or when paused):**
+- Potential energy color map: HSL heatmap of `V(x,y) = Σ k·qᵢ/rᵢ`
+  - Positive V → warm red, negative V → cool blue, zero → neutral
+  - Computed on a **200 × 200 grid** (fast enough, upscaled to canvas via `imageSmoothingEnabled`)
+- Equipotential lines: marching-squares contour extraction at ~10 iso-levels on same grid
+
+**Layer 2 — Foreground (every frame, camera-transformed):**
+- Particle trails (fading history path)
+- Field lines: 8 seed lines per charge, numerically integrated along `E⃗`
+- Particles: glow circle, colored red (+) / blue (−), labeled with index + charge in chosen unit
+- Force arrows: scaled vectors at each particle showing net `F⃗`
+
+**All layers respect camera transform** (zoom + pan).
+
+**Toggleable layers (checkboxes):**
+- ☑ Potential Map
+- ☑ Equipotential Lines  
+- ☑ Electric Field Lines
+- ☑ Force Arrows
+- ☑ Particle Trails
+
+---
+
+### Energy Graph — `graph.js`
+
+Small canvas in right panel:
+- **KE** (amber line), **PE** (cyan line), **E_total** (white line)
+- X-axis = sim time, auto-scrolling right
+- Y-axis auto-scales
+- Hover tooltip showing exact values at cursor
+
+---
+
+### UI Controls — `ui.js`
+
+**Charge configurator × 3 (left panel):**
+```
+Charge 1   [+] [-]   [  1.5  ] [ µC ▾ ]   x: [  0.0  ] m   y: [  5.0  ] m
+```
+- Sign toggle buttons (+/−)
+- Magnitude numeric input
+- Unit dropdown: `C` / `µC` / `nC` (converts internally to Coulombs)
+- X, Y position in meters
+
+**Playback controls (center bar below canvas):**
+```
+[ ▶ Run ]  [ ⏸ Pause ]  [ ⏭ Step ]  [ ⏪ Reverse ]  [ ↺ Reset ]
+Speed: [━━━●━━━] 1×
+```
+- `Step` is only active while paused: advances exactly 1 RK4 step
+- `Reverse` flips the sign of `dt` (toggles, shows indicator when active)
+
+**Viewport controls (canvas overlay, top-right corner):**
+```
+[ + ]  [ − ]  [ ⌂ Reset View ]
+```
+
+**Visualization toggles (right panel):**  
+Checkboxes with icons for each layer
+
+**Stats panel (right panel, live):**
+```
+Unique pairs:        3
+Coulomb calls:      12  (per RK4 step)
+Compute time:    0.041 ms
+Sim elapsed:       3.24 µs
+```
+
+**Theme toggle (header, top-right):**  
+`☀ Light` / `🌙 Dark` — switches CSS custom property theme instantly
+
+**Preset selector (left panel, top):**  
+Dropdown with:
+- Equilateral repulsion (3× +1 µC, equal triangle)
+- Dipole + test charge (+/− pair, 3rd small charge exploring field)
+- Opposite attraction (+ and − pulling together, 3rd disruptor)
+- Chaotic scatter (asymmetric large charges)
+- Custom (manual entry)
+
+---
+
+## Design System — `style.css`
+
+**Dark theme** (default):
+- Background: `#050510` (deep space)
+- Panel: glassmorphism (`rgba(255,255,255,0.05)`, `backdrop-filter: blur(12px)`)
+- Accent: electric blue `#4fc3f7` / plasma violet `#b388ff`
+
+**Light theme** (toggle):
+- Background: `#f0f4ff`
+- Panel: `rgba(0,0,0,0.04)` with soft shadow
+- Same accent colors at higher saturation
+
+**Typography:** Google Fonts — Inter (UI) + JetBrains Mono (numbers/stats)
+
+**Animations:**
+- Hover glow on charge panels
+- Active charge panel: animated gradient border
+- Button press: subtle scale transform
+- Theme switch: 200ms CSS variable transition
+
+---
+
+## Verification Plan
+
+### Physics Correctness
+- Single isolated charge: KE + PE should be constant (zero net force, no change)
+- Two equal and opposite charges released from rest: should accelerate toward each other symmetrically
+- Time reversal test: run forward N steps → reverse N steps → positions should return to within floating-point tolerance of start
+
+### Browser Testing (via browser tool)
+- Load `index.html` in Chrome, verify all panels render
+- Toggle each visualization layer on/off
+- Confirm frame-by-frame step advances exactly one physics step
+- Confirm unit dropdown converts correctly (1 µC = 1×10⁻⁶ C internally)
+- Confirm zoom/pan work with mouse wheel and buttons
+- Verify light/dark theme switches cleanly
+
+### Performance
+- With all visual layers on, target ≥ 30 fps on a modern laptop
+- Background canvas recompute should complete < 100ms (acceptable for a one-time update)
