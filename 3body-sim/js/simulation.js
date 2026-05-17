@@ -1,4 +1,25 @@
 'use strict';
+// ─── Why 12 Coulomb calls per RK4 step? ──────────────────────────────────────
+//
+//  Step 1 — Count PAIRS, not bodies.
+//  3 bodies interact in pairs: (1–2), (1–3), (2–3)  →  C(3,2) = 3 unique pairs.
+//  Each pair evaluation yields forces on BOTH particles (Newton's 3rd law),
+//  so 3 Coulomb calls fully describe all forces in the system at any instant.
+//
+//  Step 2 — RK4 evaluates forces 4 separate times per time step.
+//  The 4th-order Runge-Kutta integrator achieves accuracy by sampling the
+//  derivative (= the forces) at four intermediate points within each step:
+//    k1 → forces at position(t)                           [start of step]
+//    k2 → forces at position(t) + ½Δt·k1                 [midpoint, pass 1]
+//    k3 → forces at position(t) + ½Δt·k2                 [midpoint, pass 2]
+//    k4 → forces at position(t) +  Δt·k3                 [end of step]
+//  Each of those 4 evaluations must call Coulomb for all 3 pairs.
+//
+//  Therefore:   3 pairs  ×  4 RK4 stages  =  12 Coulomb calls per step.
+//
+//  A naive Euler integrator would need only 1 stage → 3 calls/step (4× cheaper)
+//  but it is far less accurate and cannot reliably reverse time.
+//
 // ─── Physics constants ────────────────────────────────────────────────────────
 // Simulation uses charges in µC and positions in metres.
 // With K_SIM = 1 a pair of 1 µC charges 1 m apart exerts 1 sim-unit of force,
@@ -32,6 +53,7 @@ class Simulation {
     this.lastComputeMs        = 0;
     this.coulombCallsPerStep  = 12;  // 4 RK4 stages × 3 pairs
     this.uniquePairs          = 3;
+    this.totalCoulombCalls    = 0;   // accumulated since last reset
 
     // Trail history: array of [{x0,y0,x1,y1,x2,y2}]
     this.trail      = [];
@@ -57,15 +79,16 @@ class Simulation {
       this.vy[i] = 0;
     }
     this._init = configs.map(c => ({...c}));
-    this.time         = 0;
-    this.trail        = [];
-    this.energyHistory= [];
+    this.time             = 0;
+    this.trail            = [];
+    this.energyHistory    = [];
+    this.totalCoulombCalls= 0;
     this._cacheState();
   }
 
   reset () {
     if (!this._init) return;
-    this.setConfig(this._init);
+    this.setConfig(this._init);  // setConfig already resets totalCoulombCalls
     this.running  = false;
     this.reversed = false;
   }
@@ -153,14 +176,27 @@ class Simulation {
 
     this._rk4(eff);
     this.time += eff;
+    this.totalCoulombCalls += this.coulombCallsPerStep;
 
     // Trail
     this.trail.push({x0:this.x[0],y0:this.y[0],x1:this.x[1],y1:this.y[1],x2:this.x[2],y2:this.y[2]});
     if (this.trail.length > this.MAX_TRAIL) this.trail.shift();
 
-    // Energy log
+    // Energy + full state log (for CSV export)
     this._cacheState();
-    this.energyHistory.push({t: this.time, ...this.energy});
+    this.energyHistory.push({
+      t:    this.time,
+      KE:   this.energy.KE, PE: this.energy.PE, E: this.energy.E,
+      // positions
+      x0: this.x[0], y0: this.y[0],
+      x1: this.x[1], y1: this.y[1],
+      x2: this.x[2], y2: this.y[2],
+      // force magnitudes & components
+      f0: this.forces[0].mag, f0x: this.forces[0].fx, f0y: this.forces[0].fy,
+      f1: this.forces[1].mag, f1x: this.forces[1].fx, f1y: this.forces[1].fy,
+      f2: this.forces[2].mag, f2x: this.forces[2].fx, f2y: this.forces[2].fy,
+      coulombCallsCumulative: this.totalCoulombCalls,
+    });
     if (this.energyHistory.length > this.MAX_ENERGY) this.energyHistory.shift();
 
     this.lastComputeMs = performance.now() - t0;

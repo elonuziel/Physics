@@ -366,3 +366,24 @@ input[type=range]::-webkit-slider-thumb {
 .leg-pe { color: #22d3ee; }
 .leg-te { color: #f8fafc; }
 [data-theme="light"] .leg-te { color: #1e2035; }
+
+/* ─── Export button ────────────────────────────────────────────────────────── */
+.export-btn {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--accent2);
+  background: color-mix(in srgb, var(--accent2) 14%, transparent);
+  color: var(--accent2);
+  font: 600 12px 'Inter', sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+  letter-spacing: 0.01em;
+}
+.export-btn:hover  { background: color-mix(in srgb, var(--accent2) 25%, transparent); }
+.export-btn:active { transform: scale(0.98); }
+
+/* ─── Frame time stat override (wider mono) ────────────────────────────────── */
+#stat-frame-time { font-size: 10px; }
+

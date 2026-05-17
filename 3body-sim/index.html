@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
-<body data-theme="dark">
+<body data-theme="light">
 
 <!-- ── Header ── -->
 <header class="header">
@@ -107,15 +107,19 @@
       <div class="section-title">Live Statistics</div>
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-label">Unique Pairs</div>
-          <div class="stat-value mono" id="stat-pairs">3</div>
+          <div class="stat-label">Coulomb Calls / Frame</div>
+          <div class="stat-value mono" id="stat-calls-frame">12</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Coulomb Calls/Step</div>
-          <div class="stat-value mono" id="stat-calls">12</div>
+          <div class="stat-label">Frame Duration</div>
+          <div class="stat-value mono" id="stat-frame-time">—</div>
+        </div>
+        <div class="stat-card wide">
+          <div class="stat-label">Total Coulomb Calls (session)</div>
+          <div class="stat-value mono" id="stat-total-calls">0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Compute Time</div>
+          <div class="stat-label">Physics Step Time</div>
           <div class="stat-value mono" id="stat-compute">—</div>
         </div>
         <div class="stat-card">
@@ -139,6 +143,7 @@
           <div class="stat-value mono highlight" id="stat-te">—</div>
         </div>
       </div>
+      <button class="export-btn" id="btn-export">⇓ Export to Excel / CSV</button>
     </div>
 
     <div class="panel-section">

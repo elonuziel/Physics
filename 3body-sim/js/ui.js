@@ -7,12 +7,17 @@ class App {
     this.renderer = new Renderer('bg-canvas', 'fg-canvas', this.camera);
     this.graph    = new EnergyGraph('graph-canvas');
 
-    this.theme    = 'dark';
+    this.theme    = 'light';   // default: light mode
     this._raf     = null;
+
+    // Frame timing
+    this._lastFrameT   = performance.now();
+    this._frameTimeMs  = 0;   // wall-time of last animation frame (ms)
 
     this._buildChargeRows();
     this._bindControls();
-    this._loadPreset('equilateral');   // start with a pretty preset
+    this._loadPreset('equilateral');
+    this._applyTheme();         // apply light theme on boot
     this._loop();
   }
 
@@ -178,6 +183,9 @@ class App {
     // Theme toggle
     document.getElementById('theme-toggle').addEventListener('click', () => this._toggleTheme());
 
+    // Export CSV
+    document.getElementById('btn-export').addEventListener('click', () => this._exportCSV());
+
     // Keyboard shortcuts
     window.addEventListener('keydown', e => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -211,6 +219,10 @@ class App {
 
   _toggleTheme () {
     this.theme = this.theme === 'dark' ? 'light' : 'dark';
+    this._applyTheme();
+  }
+
+  _applyTheme () {
     document.body.dataset.theme  = this.theme;
     this.renderer.theme          = this.theme;
     this.renderer.markBgDirty();
@@ -244,8 +256,15 @@ class App {
       return (t/60).toFixed(2)+' min';
     };
 
-    document.getElementById('stat-pairs'  ).textContent = '3';
-    document.getElementById('stat-calls'  ).textContent = '12';
+    const fmtN = n => n >= 1e6 ? (n/1e6).toFixed(2)+'M'
+                   : n >= 1e3  ? (n/1e3).toFixed(1)+'k'
+                   : String(n);
+
+    // Compute stats
+    document.getElementById('stat-calls-frame').textContent = '12';  // 4 RK4 × 3 pairs
+    document.getElementById('stat-frame-time').textContent  =
+      this._frameTimeMs.toFixed(1)+' ms  (≈'+Math.round(1000/Math.max(this._frameTimeMs,0.1))+' fps)';
+    document.getElementById('stat-total-calls').textContent = fmtN(sim.totalCoulombCalls);
     document.getElementById('stat-compute').textContent =
       sim.lastComputeMs < 0.1 ? (sim.lastComputeMs*1000).toFixed(1)+' µs'
                               : sim.lastComputeMs.toFixed(3)+' ms';
@@ -257,13 +276,17 @@ class App {
     // Per-particle forces
     const forceDiv = document.getElementById('stat-forces');
     forceDiv.innerHTML = sim.forces.map((f,i) =>
-      `<div class="force-line" style="color:${['#f87171','#60a5fa','#4ade80'][i]}">
+      `<div class="force-line" style="color:${['#dc2626','#2563eb','#16a34a'][i]}">
         q${i+1}: ${fmtF(f.mag)}</div>`
     ).join('');
   }
 
   // ── Main animation loop ───────────────────────────────────────────────────────
   _loop () {
+    const now = performance.now();
+    this._frameTimeMs = now - this._lastFrameT;
+    this._lastFrameT  = now;
+
     this.sim.step();
     this.camera.updateTracking(this.sim);
     this.renderer.render(this.sim);
@@ -271,7 +294,80 @@ class App {
     this._updateStats();
     this._raf = requestAnimationFrame(() => this._loop());
   }
+
+  // ── CSV / Excel export ───────────────────────────────────────────────────────
+  _exportCSV () {
+    const sim = this.sim;
+    const h   = sim.energyHistory;
+    if (!h || h.length === 0) {
+      alert('No simulation data yet. Run the simulation first.');
+      return;
+    }
+    const q = (v) => `"${String(v).replace(/"/g,'""')}"`;
+    const n = (v, d=6) => isFinite(v) ? v.toFixed(d) : 'NaN';
+    const rows = [];
+
+    // Config
+    rows.push(['=== SIMULATION CONFIGURATION ===']);
+    rows.push(['Parameter','q₁','q₂','q₃']);
+    const initQ = sim._init ? sim._init.map(c => c.charge_uC) : [...sim.q];
+    const initX = sim._init ? sim._init.map(c => c.x)         : [...sim.x];
+    const initY = sim._init ? sim._init.map(c => c.y)         : [...sim.y];
+    rows.push(['Charge (signed µC)', ...initQ.map(v=>n(v,6))]);
+    rows.push(['Initial X (m)',       ...initX.map(v=>n(v,6))]);
+    rows.push(['Initial Y (m)',       ...initY.map(v=>n(v,6))]);
+    rows.push([]);
+
+    // Physics constants
+    rows.push(['=== PHYSICS CONSTANTS ===']);
+    rows.push(['Coulomb constant k (N·m²/C²)', '8.988e9']);
+    rows.push(['Softening length ε (m)', '0.05']);
+    rows.push(['RK4 base time-step dt (s)', n(sim.dt,6)]);
+    rows.push(['Speed multiplier', n(sim.speedMult,4)]);
+    rows.push(['Effective dt (s)', n(sim.dt*sim.speedMult,6)]);
+    rows.push(['Coulomb calls per RK4 step', '12  (4 stages × 3 unique pairs)']);
+    rows.push(['Total Coulomb calls (session)', String(sim.totalCoulombCalls)]);
+    rows.push(['Time direction', sim.reversed ? 'REVERSED' : 'Forward']);
+    rows.push([]);
+
+    // Time-series data
+    rows.push(['=== TIME-SERIES SIMULATION DATA ===']);
+    rows.push([
+      'Sim Time (s)',
+      'KE (J)','PE (J)','Total E (J)',
+      'x1 (m)','y1 (m)','x2 (m)','y2 (m)','x3 (m)','y3 (m)',
+      '|F1| (N)','F1x (N)','F1y (N)',
+      '|F2| (N)','F2x (N)','F2y (N)',
+      '|F3| (N)','F3x (N)','F3y (N)',
+      'Cumulative Coulomb Calls',
+    ]);
+    for (const p of h) {
+      rows.push([
+        n(p.t,8),
+        n(p.KE,8),n(p.PE,8),n(p.E,8),
+        n(p.x0,6),n(p.y0,6),n(p.x1,6),n(p.y1,6),n(p.x2,6),n(p.y2,6),
+        n(p.f0,8),n(p.f0x,8),n(p.f0y,8),
+        n(p.f1,8),n(p.f1x,8),n(p.f1y,8),
+        n(p.f2,8),n(p.f2x,8),n(p.f2y,8),
+        String(p.coulombCallsCumulative ?? ''),
+      ]);
+    }
+
+    // Assemble + download
+    const csv  = rows.map(row => row.map(cell => {
+      const s = String(cell);
+      return (s.includes(',') || s.includes('"') || s.includes('\n')) ? q(s) : s;
+    }).join(',')).join('\r\n');
+    const blob = new Blob(['\uFEFF'+csv], {type:'text/csv;charset=utf-8;'});
+    const url  = URL.createObjectURL(blob);
+    const ts   = new Date().toISOString().slice(0,19).replace(/[:.]/g,'-');
+    const a    = document.createElement('a');
+    a.href = url;  a.download = `coulomb-sim-${ts}.csv`;
+    document.body.appendChild(a);  a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+  }
 }
 
 // Boot
 window.addEventListener('DOMContentLoaded', () => { window.app = new App(); });
+
